@@ -76,6 +76,8 @@ flowchart LR
 
 ## Quick Start
 
+> **Rooting prerequisite**: Your LG webOS TV must be rooted with SSH access enabled. See the [LG webOS Rooting Guide](https://tv.slada.sk/guides/rooting-guide).
+
 1. **Build the binaries** (requires Docker + [`zig`](https://ziglang.org/) on your build host):
    ```sh
    ./scripts/build-mirakc-arm64.sh

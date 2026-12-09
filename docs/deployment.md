@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- A rooted **LG webOS TV** (SSH access as `root`, [webOS Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel) installed).
+- A rooted **LG webOS TV** (SSH access as `root`, [webOS Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel) installed). See the [LG webOS Rooting Guide](https://tv.slada.sk/guides/rooting-guide).
 - Verified target: **LG OLED42C3PJA** (webOS 11.2, kernel `6.12.44-352`).
 - Build host (macOS or Linux) with:
   - **Docker** (with `linux/arm64` support) for building static ARM64 `mirakc`
