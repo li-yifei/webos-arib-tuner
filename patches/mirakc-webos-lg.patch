@@ -1,0 +1,578 @@
+diff --git a/mirakc-core/src/config.rs b/mirakc-core/src/config.rs
+index 21a226f..c5eb960 100644
+--- a/mirakc-core/src/config.rs
++++ b/mirakc-core/src/config.rs
+@@ -137,6 +137,8 @@ pub struct Config {
+     #[serde(default)]
+     pub tuners: Vec<TunerConfig>,
+     #[serde(default)]
++    pub tuner_limits: Vec<TunerLimitConfig>,
++    #[serde(default)]
+     pub filters: FiltersConfig,
+     #[serde(default)]
+     pub pre_filters: HashMap<String, PreFilterConfig>,
+@@ -172,6 +174,18 @@ impl Config {
+         }
+ 
+         self.timeshift.validate(server);
++        for (index, limit) in self.tuner_limits.iter().enumerate() {
++            validate!(
++                limit.max_active > 0 && !limit.types.is_empty(),
++                "config.tuner-limits[{index}]: requires a positive max-active and at least one type"
++            );
++            for name in &limit.tuners {
++                validate!(
++                    self.tuners.iter().any(|tuner| &tuner.name == name),
++                    "config.tuner-limits[{index}]: unknown tuner {name}"
++                );
++            }
++        }
+ 
+         let mut dedicated: HashMap<String, TunerUserInfo> = HashMap::new();
+         for (name, config) in self
+@@ -300,6 +314,16 @@ impl Config {
+     }
+ }
+ 
++#[derive(Clone, Deserialize, PartialEq)]
++#[serde(rename_all = "kebab-case", deny_unknown_fields)]
++#[cfg_attr(test, derive(Debug))]
++pub struct TunerLimitConfig {
++    pub types: Vec<ChannelType>,
++    #[serde(default)]
++    pub tuners: Vec<String>,
++    pub max_active: usize,
++}
++
+ #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+ #[serde(rename_all = "kebab-case")]
+ #[serde(deny_unknown_fields)]
+diff --git a/mirakc-core/src/epg/eit_feeder.rs b/mirakc-core/src/epg/eit_feeder.rs
+index 462dd75..644efd5 100644
+--- a/mirakc-core/src/epg/eit_feeder.rs
++++ b/mirakc-core/src/epg/eit_feeder.rs
+@@ -1,4 +1,4 @@
+-use std::collections::HashMap;
++use std::collections::BTreeMap;
+ use std::collections::HashSet;
+ use std::sync::Arc;
+ use std::time::Duration;
+@@ -10,6 +10,7 @@ use tracing::Instrument;
+ 
+ use crate::command_util;
+ use crate::config::Config;
++use crate::config::StreamFormat;
+ use crate::epg::*;
+ use crate::error::Error;
+ use crate::models::*;
+@@ -30,6 +31,7 @@ where
+     E: Call<QueryServices>,
+     E: Emit<FlushSchedule>,
+     E: Emit<PrepareSchedule>,
++    E: Emit<SaveSchedules>,
+     E: Emit<UpdateSchedule>,
+ {
+     pub fn new(config: Arc<Config>, tuner_manager: T, epg: E) -> Self {
+@@ -43,7 +45,7 @@ where
+     async fn feed_eit_sections(&self, ctx: &Context<Self>) -> Result<(), Error> {
+         let services = self.epg.call(QueryServices).await?;
+ 
+-        let mut map: HashMap<String, EpgChannel> = HashMap::new();
++        let mut map: BTreeMap<String, EpgChannel> = BTreeMap::new();
+         for sv in services.values() {
+             let chid = format!("{}/{}", sv.channel.channel_type, sv.channel.channel);
+             map.entry(chid)
+@@ -58,7 +60,7 @@ where
+                     excluded_services: vec![],
+                 });
+         }
+-        let channels: Vec<EpgChannel> = map.values().cloned().collect();
++        let channels: Vec<EpgChannel> = map.into_values().collect();
+ 
+         EitCollector::new(
+             self.config.jobs.update_schedules.command.clone(),
+@@ -83,6 +85,7 @@ where
+     E: Call<QueryServices>,
+     E: Emit<FlushSchedule>,
+     E: Emit<PrepareSchedule>,
++    E: Emit<SaveSchedules>,
+     E: Emit<UpdateSchedule>,
+ {
+     async fn started(&mut self, _ctx: &mut Context<Self>) {
+@@ -114,6 +117,7 @@ where
+     E: Call<QueryServices>,
+     E: Emit<FlushSchedule>,
+     E: Emit<PrepareSchedule>,
++    E: Emit<SaveSchedules>,
+     E: Emit<UpdateSchedule>,
+ {
+     async fn handle(
+@@ -169,21 +173,41 @@ where
+         }
+     }
+ 
+-    pub async fn collect_schedules<C: Spawn>(self, ctx: &C) -> Result<(), Error> {
+-        for channel in self.channels.iter() {
+-            let command = match channel.stream_format {
+-                crate::config::StreamFormat::Ts => &self.command,
+-                crate::config::StreamFormat::Tlv => &self.tlv_command,
+-            };
+-            Self::collect_eits_in_channel(
+-                channel,
+-                command,
+-                self.timeout,
+-                &self.tuner_manager,
+-                &self.epg,
+-                ctx,
+-            )
+-            .await?;
++    pub async fn collect_schedules<C: Spawn>(self, ctx: &C) -> Result<(), Error>
++    where
++        E: Emit<SaveSchedules>,
++    {
++        // The TS pass can run for hours. Persist the completed TLV pass first.
++        for (format, command) in [
++            (StreamFormat::Tlv, &self.tlv_command),
++            (StreamFormat::Ts, &self.command),
++        ] {
++            let mut collected = false;
++            for channel in self
++                .channels
++                .iter()
++                .filter(|channel| channel.stream_format == format)
++            {
++                match Self::collect_eits_in_channel(
++                    channel,
++                    command,
++                    self.timeout,
++                    &self.tuner_manager,
++                    &self.epg,
++                    ctx,
++                )
++                .await
++                {
++                    Ok(()) => collected = true,
++                    Err(Error::TunerUnavailable) => {
++                        tracing::warn!(%channel, "Skip EIT collection while all suitable tuners are busy");
++                    }
++                    Err(err) => return Err(err),
++                }
++            }
++            if format == StreamFormat::Tlv && collected {
++                self.epg.emit(SaveSchedules).await;
++            }
+         }
+         Ok(())
+     }
+diff --git a/mirakc-core/src/tuner.rs b/mirakc-core/src/tuner.rs
+index 7d2ffc8..64b2c16 100644
+--- a/mirakc-core/src/tuner.rs
++++ b/mirakc-core/src/tuner.rs
+@@ -189,6 +189,33 @@ impl TunerManager {
+             return Err(Error::TunerUnavailable);
+         }
+ 
++        let mut saturated = Vec::new();
++        for limit in &self.config.tuner_limits {
++            if limit.types.contains(&channel.channel_type)
++                && self
++                    .tuners
++                    .iter()
++                    .filter(|tuner| {
++                        (limit.tuners.is_empty() || limit.tuners.contains(&tuner.name))
++                            && tuner
++                                .active_type()
++                                .is_some_and(|kind| limit.types.contains(&kind))
++                    })
++                    .count()
++                    >= limit.max_active
++            {
++                saturated.push(limit);
++            }
++        }
++        let permits_activation = |tuner: &Tuner| {
++            saturated.iter().all(|limit| {
++                (!limit.tuners.is_empty() && !limit.tuners.contains(&tuner.name))
++                    || tuner
++                        .active_type()
++                        .is_some_and(|kind| limit.types.contains(&kind))
++            })
++        };
++
+         let found = self
+             .tuners
+             .iter_mut()
+@@ -196,6 +223,9 @@ impl TunerManager {
+         if let Some(tuner) = found {
+             tracing::debug!(tuner.index, %channel, %user.info, "Use reserved tuner");
+             if !tuner.is_active() {
++                if !permits_activation(tuner) {
++                    return Err(Error::TunerUnavailable);
++                }
+                 let filters =
+                     Self::make_filter_commands(tuner, channel, &self.config.filters.tuner_filter)?;
+                 tuner.activate(channel, filters, ctx).await?;
+@@ -223,7 +253,7 @@ impl TunerManager {
+             .tuners
+             .iter_mut()
+             .filter(|tuner| !tuner.is_excluded_for(channel))
+-            .find(|tuner| tuner.is_available_for(channel));
++            .find(|tuner| tuner.is_available_for(channel) && permits_activation(tuner));
+         if let Some(tuner) = found {
+             tracing::debug!(tuner.index, %channel, %user.info, "Use tuner");
+             let filters =
+@@ -243,6 +273,7 @@ impl TunerManager {
+             .filter(|tuner| tuner.is_supported_type(channel))
+             .filter(|tuner| !tuner.is_excluded_for(channel))
+             .filter(|tuner| tuner.can_grab(user.priority))
++            .filter(|tuner| permits_activation(tuner))
+             .min_by(|a, b| a.priority().cmp(&b.priority()));
+         if let Some(tuner) = found {
+             tracing::debug!(tuner.index, %channel, %user.info, %user.priority, "Grab tuner");
+@@ -611,6 +642,13 @@ enum Restriction {
+ }
+ 
+ impl Tuner {
++    fn active_type(&self) -> Option<ChannelType> {
++        match &self.activity {
++            TunerActivity::Inactive => None,
++            TunerActivity::Active(session) => Some(session.channel.channel_type),
++        }
++    }
++
+     fn new(index: usize, config: &TunerConfig) -> Self {
+         Tuner {
+             index,
+diff --git a/mirakc/src/isdbs3.rs b/mirakc/src/isdbs3.rs
+index 6d670ef..1d1eeb0 100644
+--- a/mirakc/src/isdbs3.rs
++++ b/mirakc/src/isdbs3.rs
+@@ -4,15 +4,33 @@ use std::path::PathBuf;
+ 
+ use clap::Parser;
+ 
++mod lg;
++
+ #[derive(Parser)]
+ #[command(name = "mirakc isdb-s3")]
+ struct Arguments {
+     #[arg(long)]
+     frontend: PathBuf,
+-    #[arg(long)]
+-    demux: PathBuf,
+-    #[arg(long)]
+-    dvr: PathBuf,
++    #[arg(
++        long,
++        required_unless_present = "lg_delivery",
++        conflicts_with = "lg_delivery"
++    )]
++    demux: Option<PathBuf>,
++    #[arg(
++        long,
++        required_unless_present = "lg_delivery",
++        conflicts_with = "lg_delivery"
++    )]
++    dvr: Option<PathBuf>,
++    #[arg(long, requires_all = ["lg_port", "lg_acas_slot", "lg_acas_socket"])]
++    lg_delivery: Option<PathBuf>,
++    #[arg(long, requires = "lg_delivery")]
++    lg_port: Option<u32>,
++    #[arg(long, requires = "lg_delivery", value_parser = clap::value_parser!(u8).range(0..=1))]
++    lg_acas_slot: Option<u8>,
++    #[arg(long, requires = "lg_delivery")]
++    lg_acas_socket: Option<PathBuf>,
+     #[arg(long)]
+     frequency: u32,
+     #[arg(long)]
+@@ -34,37 +52,58 @@ fn run(_: Arguments) -> io::Result<()> {
+     ))
+ }
+ 
++#[repr(C)]
++#[derive(Copy, Clone)]
++struct Buffer {
++    data: [u8; 32],
++    len: u32,
++    reserved: [u32; 3],
++    ptr: *mut std::ffi::c_void,
++}
++#[repr(C)]
++#[derive(Copy, Clone)]
++union Value {
++    data: u32,
++    buffer: Buffer,
++}
++#[repr(C, packed)]
++struct Property {
++    cmd: u32,
++    reserved: [u32; 3],
++    value: Value,
++    result: i32,
++}
++#[repr(C)]
++struct Properties {
++    num: u32,
++    props: *mut Property,
++}
++unsafe extern "C" {
++    fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
++}
++const fn property_ioctl<T>(direction: u32, number: u32) -> std::ffi::c_ulong {
++    ((direction << 30) | ((std::mem::size_of::<T>() as u32) << 16) | (b'o' as u32) << 8 | number)
++        as _
++}
++
++fn property(cmd: u32, data: u32) -> Property {
++    Property {
++        cmd,
++        reserved: [0; 3],
++        value: Value { data },
++        result: 0,
++    }
++}
++
+ #[cfg(target_os = "linux")]
+ fn run(args: Arguments) -> io::Result<()> {
+     use std::fs::OpenOptions;
+     use std::os::fd::AsRawFd;
+ 
+-    #[repr(C)]
+-    #[derive(Copy, Clone)]
+-    struct Buffer {
+-        data: [u8; 32],
+-        len: u32,
+-        reserved: [u32; 3],
+-        ptr: *mut std::ffi::c_void,
+-    }
+-    #[repr(C)]
+-    #[derive(Copy, Clone)]
+-    union Value {
+-        data: u32,
+-        buffer: Buffer,
+-    }
+-    #[repr(C, packed)]
+-    struct Property {
+-        cmd: u32,
+-        reserved: [u32; 3],
+-        value: Value,
+-        result: i32,
+-    }
+-    #[repr(C)]
+-    struct Properties {
+-        num: u32,
+-        props: *mut Property,
++    if let Some(delivery) = args.lg_delivery.as_deref() {
++        return lg::run(&args, delivery);
+     }
++
+     #[repr(C)]
+     struct PesFilter {
+         pid: u16,
+@@ -74,26 +113,14 @@ fn run(args: Arguments) -> io::Result<()> {
+         flags: u32,
+     }
+ 
+-    unsafe extern "C" {
+-        fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
+-    }
+-    const fn iow<T>(nr: u32) -> std::ffi::c_ulong {
+-        ((1u32 << 30) | ((std::mem::size_of::<T>() as u32) << 16) | (b'o' as u32) << 8 | nr) as _
+-    }
+-    fn property(cmd: u32, data: u32) -> Property {
+-        Property {
+-            cmd,
+-            reserved: [0; 3],
+-            value: Value { data },
+-            result: 0,
+-        }
+-    }
+-
+     let frontend = OpenOptions::new()
+         .read(true)
+         .write(true)
+         .open(args.frontend)?;
+-    let demux = OpenOptions::new().read(true).write(true).open(args.demux)?;
++    let demux = OpenOptions::new()
++        .read(true)
++        .write(true)
++        .open(args.demux.unwrap())?;
+     let mut properties = [
+         property(2, 0),
+         property(17, 9),
+@@ -105,7 +132,14 @@ fn run(args: Arguments) -> io::Result<()> {
+         num: properties.len() as u32,
+         props: properties.as_mut_ptr(),
+     };
+-    if unsafe { ioctl(frontend.as_raw_fd(), iow::<Properties>(82), &props) } < 0 {
++    if unsafe {
++        ioctl(
++            frontend.as_raw_fd(),
++            property_ioctl::<Properties>(1, 82),
++            &props,
++        )
++    } < 0
++    {
+         return Err(io::Error::last_os_error());
+     }
+     let filter = PesFilter {
+@@ -115,10 +149,17 @@ fn run(args: Arguments) -> io::Result<()> {
+         pes_type: 20,
+         flags: 4,
+     };
+-    if unsafe { ioctl(demux.as_raw_fd(), iow::<PesFilter>(44), &filter) } < 0 {
++    if unsafe {
++        ioctl(
++            demux.as_raw_fd(),
++            property_ioctl::<PesFilter>(1, 44),
++            &filter,
++        )
++    } < 0
++    {
+         return Err(io::Error::last_os_error());
+     }
+-    let mut dvr = OpenOptions::new().read(true).open(args.dvr)?;
++    let mut dvr = OpenOptions::new().read(true).open(args.dvr.unwrap())?;
+     io::copy(&mut dvr, &mut io::stdout().lock())?;
+     Ok(())
+ }
+diff --git a/mirakc/src/isdbs3/lg.rs b/mirakc/src/isdbs3/lg.rs
+new file mode 100644
+index 0000000..b2c630a
+--- /dev/null
++++ b/mirakc/src/isdbs3/lg.rs
+@@ -0,0 +1,134 @@
++use std::fs::{File, OpenOptions};
++use std::io::{self, Read, Write};
++use std::net::Shutdown;
++use std::os::fd::{AsRawFd, RawFd};
++use std::os::unix::net::UnixStream;
++use std::path::Path;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::thread;
++use std::time::{Duration, Instant};
++
++use super::{Arguments, Properties, ioctl, property, property_ioctl};
++
++const FE_SET_VOLTAGE: std::ffi::c_ulong = 0x6f43;
++const FE_GET_PROPERTY: std::ffi::c_ulong = property_ioctl::<Properties>(2, 83);
++const DELIVERY_CONTROL: std::ffi::c_ulong = 0xc010610a;
++
++#[repr(C)]
++struct DeliveryControl {
++    id: u32,
++    size: u32,
++    value: u64,
++}
++
++fn check_ioctl(result: i32) -> io::Result<()> {
++    if result < 0 {
++        Err(io::Error::last_os_error())
++    } else {
++        Ok(())
++    }
++}
++
++fn tune(frontend: RawFd, frequency: u32, stream_id: u32) -> io::Result<()> {
++    // The LG driver uses SEC_VOLTAGE_13 to enable LNB power.
++    let _ = unsafe { ioctl(frontend, FE_SET_VOLTAGE, 0i32) };
++    let mut tuning = [
++        property(2, 0),           // DTV_CLEAR
++        property(17, 9),          // DTV_DELIVERY_SYSTEM: ISDB-S
++        property(94, 20),         // Store ISDB-S3
++        property(103, 1),         // Enable ISDB-S3
++        property(3, frequency),   // DTV_FREQUENCY
++        property(130, frequency), // Set ISDB-S IF frequency
++        property(42, stream_id),  // DTV_STREAM_ID
++        property(125, frequency), // Set PLL
++        property(126, 0),         // Set demodulator
++        property(1, 0),           // DTV_TUNE
++    ];
++    let properties = Properties {
++        num: tuning.len() as u32,
++        props: tuning.as_mut_ptr(),
++    };
++    check_ioctl(unsafe { ioctl(frontend, property_ioctl::<Properties>(1, 82), &properties) })?;
++
++    let deadline = Instant::now() + Duration::from_secs(4);
++    let mut status = property(129, 0);
++    let properties = Properties {
++        num: 1,
++        props: &mut status,
++    };
++    while Instant::now() < deadline {
++        check_ioctl(unsafe { ioctl(frontend, FE_GET_PROPERTY, &properties) })?;
++        if unsafe { status.value.data } & 0x10 != 0 {
++            return Ok(());
++        }
++        thread::sleep(Duration::from_millis(150));
++    }
++    Err(io::Error::new(io::ErrorKind::TimedOut, "LG ISDB-S3 lock"))
++}
++
++struct Delivery(File);
++
++impl Delivery {
++    fn control(&self, id: u32, size: u32, value: u64) -> io::Result<()> {
++        let request = DeliveryControl { id, size, value };
++        check_ioctl(unsafe { ioctl(self.0.as_raw_fd(), DELIVERY_CONTROL, &request) })
++    }
++
++    fn pump(&mut self, mut acas: UnixStream, stop: &AtomicBool) -> io::Result<()> {
++        let mut buffer = vec![0; 128 * 1024];
++        while !stop.load(Ordering::Relaxed) {
++            match self.0.read(&mut buffer) {
++                Ok(0) => thread::sleep(Duration::from_millis(5)),
++                Ok(size) => acas.write_all(&buffer[..size])?,
++                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
++                Err(e) => return Err(e),
++            }
++        }
++        Ok(())
++    }
++}
++
++impl Drop for Delivery {
++    fn drop(&mut self) {
++        let _ = self.control(8, 0, 1); // Stop
++    }
++}
++
++pub(super) fn run(args: &Arguments, delivery: &Path) -> io::Result<()> {
++    let mut acas = UnixStream::connect(args.lg_acas_socket.as_ref().unwrap())?;
++    let frontend = OpenOptions::new()
++        .read(true)
++        .write(true)
++        .open(&args.frontend)?;
++    tune(frontend.as_raw_fd(), args.frequency, args.stream_id)?;
++
++    let mut delivery = Delivery(OpenOptions::new().read(true).write(true).open(delivery)?);
++    delivery.control(1, 0, 2)?; // ARIB 2.0 mode
++    let input = [2u32, args.lg_port.unwrap(), 2]; // External demodulator, port, parallel
++    delivery.control(
++        2,
++        std::mem::size_of_val(&input) as u32,
++        input.as_ptr() as u64,
++    )?;
++    delivery.control(7, 0, 1)?; // Start
++
++    acas.write_all(&[args.lg_acas_slot.unwrap()])?;
++    let writer = acas.try_clone()?;
++    let stop = AtomicBool::new(false);
++    thread::scope(|threads| {
++        let pump = threads.spawn(|| {
++            let result = delivery.pump(writer, &stop);
++            let _ = acas.shutdown(Shutdown::Both);
++            result
++        });
++        let result = io::copy(&mut &acas, &mut io::stdout().lock());
++        stop.store(true, Ordering::Relaxed);
++        let _ = acas.shutdown(Shutdown::Both);
++        let pump_result = pump.join().unwrap();
++        match result {
++            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
++            Err(e) => Err(e),
++            Ok(_) => pump_result,
++        }
++    })
++}

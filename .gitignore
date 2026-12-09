@@ -1,0 +1,13 @@
+# Build artifacts
+bin/
+build/
+target/
+*.o
+src/lg-acas-dec/lg-acas-dec
+src/lg-isdb2k/lg-isdb2k
+mirakc
+
+# Local configs / logs
+*.local.yml
+*.log
+.DS_Store

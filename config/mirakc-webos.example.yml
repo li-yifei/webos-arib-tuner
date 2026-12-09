@@ -1,0 +1,257 @@
+# Unified mirakc configuration running on the LG webOS TV (OLED42C3PJA).
+# Exposes all 3 physical frontends as a shared pool:
+#   - frontend1: 2K-only (GR / BS / CS), preferred first for 2K requests
+#   - frontend0 & frontend2: flexible (BS4K via delivery0/1 + ACAS slot 0/1, or 2K via PVR)
+#   - tuner-limits caps active 2K (GR/BS/CS) multiplexes to 2 due to the 2 hardware PVR slots.
+#
+# EPG jobs are disabled on the TV so tuners remain closed when idle;
+# let the upstream mirakc host perform all scheduled EPG collection.
+
+epg:
+  cache-dir: /media/developer/mirakc-webos-arm64/epg
+
+server:
+  addrs:
+    - http: '0.0.0.0:40774'
+
+resource:
+  strings-yaml: /media/developer/mirakc-webos-arm64/strings.yml
+
+tuners:
+  - name: LGTV_frontend1
+    types: [GR, BS, CS]
+    decoded: false
+    command: /media/developer/mirakc-webos-arm64/tune-webos 1 {{{channel_type}}} {{{extra_args}}}
+  - name: LGTV_frontend0
+    types: [GR, BS, BS4K, CS]
+    decoded: false
+    command: /media/developer/mirakc-webos-arm64/tune-webos 0 {{{channel_type}}} {{{extra_args}}}
+  - name: LGTV_frontend2
+    types: [GR, BS, BS4K, CS]
+    decoded: false
+    command: /media/developer/mirakc-webos-arm64/tune-webos 2 {{{channel_type}}} {{{extra_args}}}
+
+# Hardware PVR provides 2 download channels, allowing at most 2 distinct 2K multiplexes
+# simultaneously (e.g. 2x BS4K + 1x 2K, or 1x BS4K + 2x 2K).
+tuner-limits:
+  - types: [GR, BS, CS]
+    max-active: 2
+
+channels:
+  # --- BS4K (ISDB-S3 MMT/TLV, hardware-descrambled on TV via lg-acas-dec) ---
+  - name: NHK BSプレミアム4K (101)
+    type: BS4K
+    channel: BS17_0
+    stream-format: tlv
+    services: [101]
+    extra-args: --frequency 1356360 --stream-id 45328
+  - name: BS日テレ 4K (141)
+    type: BS4K
+    channel: BS07_2
+    stream-format: tlv
+    services: [141]
+    extra-args: --frequency 1164560 --stream-id 45170
+  - name: BS朝日 4K (151)
+    type: BS4K
+    channel: BS07_0
+    stream-format: tlv
+    services: [151]
+    extra-args: --frequency 1164560 --stream-id 45168
+  - name: BS-TBS 4K (161)
+    type: BS4K
+    channel: BS17_1
+    stream-format: tlv
+    services: [161]
+    extra-args: --frequency 1356360 --stream-id 45329
+  - name: BSテレ東 4K (171)
+    type: BS4K
+    channel: BS07_1
+    stream-format: tlv
+    services: [171]
+    extra-args: --frequency 1164560 --stream-id 45169
+  - name: BSフジ 4K (181)
+    type: BS4K
+    channel: BS17_2
+    stream-format: tlv
+    services: [181]
+    extra-args: --frequency 1356360 --stream-id 45330
+  - name: ショップチャンネル 4K (211)
+    type: BS4K
+    channel: BS11_0
+    stream-format: tlv
+    services: [211]
+    extra-args: --frequency 1241280 --stream-id 45232
+  - name: 4K QVC (221)
+    type: BS4K
+    channel: BS11_2
+    stream-format: tlv
+    services: [221]
+    extra-args: --frequency 1241280 --stream-id 45234
+    disabled: true
+
+  # --- Terrestrial / GR (Tokyo / Kanto example, scrambled MPEG-TS) ---
+  - name: TOKYO MX
+    type: GR
+    channel: "16"
+    extra-args: GR 491142857
+  - name: フジテレビ
+    type: GR
+    channel: "21"
+    extra-args: GR 521142857
+  - name: TBS
+    type: GR
+    channel: "22"
+    extra-args: GR 527142857
+  - name: テレビ東京
+    type: GR
+    channel: "23"
+    extra-args: GR 533142857
+  - name: テレビ朝日
+    type: GR
+    channel: "24"
+    extra-args: GR 539142857
+  - name: 日本テレビ
+    type: GR
+    channel: "25"
+    extra-args: GR 545142857
+  - name: NHK Eテレ
+    type: GR
+    channel: "26"
+    extra-args: GR 551142857
+  - name: NHK 総合
+    type: GR
+    channel: "27"
+    extra-args: GR 557142857
+
+  # --- BS 2K (ISDB-S, scrambled MPEG-TS) ---
+  - name: BS-TBS
+    type: BS
+    channel: BS01_1
+    extra-args: BS 1049480 16401
+  - name: BSテレ東
+    type: BS
+    channel: BS01_2
+    extra-args: BS 1049480 16402
+  - name: BS朝日1
+    type: BS
+    channel: BS01_3
+    extra-args: BS 1049480 16400
+  - name: WOWOWプライム
+    type: BS
+    channel: BS03_0
+    extra-args: BS 1087840 16432
+  - name: BSアニマックス
+    type: BS
+    channel: BS03_1
+    extra-args: BS 1087840 17969
+  - name: WOWOWシネマ
+    type: BS
+    channel: BS05_1
+    extra-args: BS 1126200 17489
+  - name: WOWOWライブ
+    type: BS
+    channel: BS05_3
+    extra-args: BS 1126200 17488
+  - name: BS11イレブン
+    type: BS
+    channel: BS09_0
+    extra-args: BS 1202920 16528
+  - name: BS12トゥエルビ
+    type: BS
+    channel: BS09_1
+    extra-args: BS 1202920 16530
+  - name: BS日テレ
+    type: BS
+    channel: BS13_0
+    extra-args: BS 1279640 16592
+  - name: BSフジ・181
+    type: BS
+    channel: BS13_1
+    extra-args: BS 1279640 16593
+  - name: 放送大学ex
+    type: BS
+    channel: BS13_2
+    extra-args: BS 1279640 18130
+  - name: NHK BS
+    type: BS
+    channel: BS15_0
+    extra-args: BS 1318000 16625
+  - name: BS10プレミアム
+    type: BS
+    channel: BS15_1
+    extra-args: BS 1318000 16626
+  - name: BS10
+    type: BS
+    channel: BS15_2
+    extra-args: BS 1318000 18675
+  - name: J SPORTS 4
+    type: BS
+    channel: BS19_0
+    extra-args: BS 1394720 18224
+  - name: J SPORTS 1
+    type: BS
+    channel: BS19_1
+    extra-args: BS 1394720 18225
+  - name: J SPORTS 2
+    type: BS
+    channel: BS19_2
+    extra-args: BS 1394720 18226
+  - name: J SPORTS 3
+    type: BS
+    channel: BS19_3
+    extra-args: BS 1394720 18227
+  - name: WOWOWプラス
+    type: BS
+    channel: BS21_0
+    extra-args: BS 1433080 18256
+  - name: 日本映画専門ch
+    type: BS
+    channel: BS21_1
+    extra-args: BS 1433080 18257
+  - name: グリーンチャンネル
+    type: BS
+    channel: BS21_2
+    extra-args: BS 1433080 18258
+  - name: ディズニーch
+    type: BS
+    channel: BS23_0
+    extra-args: BS 1471440 18288
+  - name: BSよしもと
+    type: BS
+    channel: BS23_1
+    extra-args: BS 1471440 18801
+  - name: J:COM BS
+    type: BS
+    channel: BS23_2
+    extra-args: BS 1471440 18803
+
+  # --- CS 2K (110° CS, scrambled MPEG-TS) ---
+  - { name: TBSチャンネル1, type: CS, channel: CS2, services: [296, 298, 299, 339], extra-args: "CS 1613000 24608" }
+  - { name: スカイA, type: CS, channel: CS4, services: [250, 292, 301, 323], extra-args: "CS 1653000 28736" }
+  - { name: ホームドラマCH, type: CS, channel: CS6, services: [294, 324, 329, 331, 340, 341, 354, 363], extra-args: "CS 1693000 28768" }
+  - { name: ショップチャンネル, type: CS, channel: CS8, services: [218, 318, 349], excluded-services: [55], extra-args: "CS 1733000 24704" }
+  - { name: 衛星劇場, type: CS, channel: CS10, services: [219, 317, 800, 801], extra-args: "CS 1773000 24736" }
+  - { name: GAORA, type: CS, channel: CS12, services: [254, 325, 330, 343], extra-args: "CS 1813000 28864" }
+  - { name: ザ・シネマ, type: CS, channel: CS14, services: [227, 293, 310, 342], extra-args: "CS 1853000 28896" }
+  - { name: SKY STAGE, type: CS, channel: CS16, services: [290, 311, 316, 321, 333, 353], extra-args: "CS 1893000 28928" }
+  - { name: ムービープラス, type: CS, channel: CS18, services: [240, 305], excluded-services: [262, 314], extra-args: "CS 1933000 28960" }
+  - { name: フジテレビONE, type: CS, channel: CS20, services: [307, 308, 309, 322], extra-args: "CS 1973000 28992" }
+  - { name: QVC, type: CS, channel: CS22, services: [297, 312, 351], excluded-services: [161], extra-args: "CS 2013000 29024" }
+  - { name: 映画・chNECO, type: CS, channel: CS24, services: [223, 257, 295, 300], extra-args: "CS 2053000 29056" }
+
+filters:
+  service-filter:
+    command: 'false'
+  program-filter:
+    command: 'false'
+
+jobs:
+  scan-services:
+    disabled: true
+  sync-clocks:
+    disabled: true
+  update-schedules:
+    disabled: true
+
+timeshift:
+  command: 'false'

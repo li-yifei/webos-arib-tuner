@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+units=/var/lib/webosbrew/mirakc-systemd
+runtime=/run/systemd/system
+mkdir -p "$runtime"
+for unit in lgtv-tuner-prepare.service lg-acas-dec.service mirakc-webos.service; do
+    cp "$units/$unit" "$runtime/$unit"
+    chmod 0644 "$runtime/$unit"
+done
+/usr/bin/systemctl daemon-reload
+if [ "${1:-}" != --register-only ]; then
+    /usr/bin/systemctl --no-block start mirakc-webos.service
+fi

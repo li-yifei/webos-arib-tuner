@@ -1,0 +1,17 @@
+[Unit]
+Description=Mirakc broadcast tuner server on LG webOS
+Requires=lgtv-tuner-prepare.service
+Wants=lg-acas-dec.service
+After=lgtv-tuner-prepare.service lg-acas-dec.service network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+Environment=HOME=/home/root
+WorkingDirectory=/media/developer/mirakc-webos-arm64
+ExecStart=/media/developer/mirakc-webos-arm64/mirakc -c /media/developer/mirakc-webos-arm64/mirakc-unified.yml
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+StandardOutput=append:/tmp/mirakc-webos-systemd.log
+StandardError=inherit

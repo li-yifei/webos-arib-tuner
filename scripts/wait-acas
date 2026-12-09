@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+count=0
+until [ -S /tmp/lg-acas-dec.sock ]; do
+    count=$((count + 1))
+    [ "$count" -lt 50 ] || exit 1
+    sleep 0.2
+done

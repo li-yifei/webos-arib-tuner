@@ -1,0 +1,91 @@
+# Example upstream mirakc host configuration fragment.
+# Place these LG TV tuners after any local USB/PCIe tuners (e.g. PX-W3U4)
+# so local hardware handles 2K first and the LG TV acts as both the primary
+# BS4K source and a shared GR/BS/CS standby pool.
+#
+# Replace <TV_IP> with your LG TV's LAN or Tailscale IP address.
+
+tuners:
+  # 2K-only slot on TV (frontend1): scrambled MPEG-TS decoded on host via PC/SC B-CAS
+  - name: LGTV_2K_0
+    types: [GR, BS, CS]
+    decoded: true
+    command: >-
+      /usr/bin/bash -c 'exec /usr/bin/recisdb decode -i - - < <(exec /usr/bin/curl -fsS --no-buffer --connect-timeout 5 "$1")'
+      -- http://<TV_IP>:40774/api/channels/{{{channel_type}}}/{{{channel}}}/stream?decode=0
+
+  # Flexible slots on TV (frontend0 & frontend2):
+  # - BS4K is already hardware-descrambled on the TV by lg-acas-dec (TLV passthrough)
+  # - GR/BS/CS is descrambled on the host by recisdb + PC/SC B-CAS reader
+  - name: LGTV_FLEX_0
+    types: [BS4K, GR, BS, CS]
+    decoded: true
+    command: >-
+      /usr/bin/bash -c '
+        if [ "$1" = "BS4K" ]; then
+          exec /usr/bin/curl -fsS --no-buffer --connect-timeout 5 "$2"
+        else
+          exec /usr/bin/recisdb decode -i - - < <(exec /usr/bin/curl -fsS --no-buffer --connect-timeout 5 "$2?decode=0")
+        fi
+      ' -- {{{channel_type}}} http://<TV_IP>:40774/api/channels/{{{channel_type}}}/{{{channel}}}/stream
+
+  - name: LGTV_FLEX_1
+    types: [BS4K, GR, BS, CS]
+    decoded: true
+    command: >-
+      /usr/bin/bash -c '
+        if [ "$1" = "BS4K" ]; then
+          exec /usr/bin/curl -fsS --no-buffer --connect-timeout 5 "$2"
+        else
+          exec /usr/bin/recisdb decode -i - - < <(exec /usr/bin/curl -fsS --no-buffer --connect-timeout 5 "$2?decode=0")
+        fi
+      ' -- {{{channel_type}}} http://<TV_IP>:40774/api/channels/{{{channel_type}}}/{{{channel}}}/stream
+
+# Mirror the TV's 2-channel hardware PVR cap across the LG tuner entries.
+tuner-limits:
+  - types: [GR, BS, CS]
+    tuners: [LGTV_2K_0, LGTV_FLEX_0, LGTV_FLEX_1]
+    max-active: 2
+
+channels:
+  - name: NHK BSプレミアム4K (101)
+    type: BS4K
+    channel: BS17_0
+    stream-format: tlv
+    services: [101]
+  - name: BS日テレ 4K (141)
+    type: BS4K
+    channel: BS07_2
+    stream-format: tlv
+    services: [141]
+  - name: BS朝日 4K (151)
+    type: BS4K
+    channel: BS07_0
+    stream-format: tlv
+    services: [151]
+  - name: BS-TBS 4K (161)
+    type: BS4K
+    channel: BS17_1
+    stream-format: tlv
+    services: [161]
+  - name: BSテレ東 4K (171)
+    type: BS4K
+    channel: BS07_1
+    stream-format: tlv
+    services: [171]
+  - name: BSフジ 4K (181)
+    type: BS4K
+    channel: BS17_2
+    stream-format: tlv
+    services: [181]
+  - name: ショップチャンネル 4K (211)
+    type: BS4K
+    channel: BS11_0
+    stream-format: tlv
+    services: [211]
+  - name: 4K QVC (221)
+    type: BS4K
+    channel: BS11_2
+    stream-format: tlv
+    services: [221]
+    disabled: true

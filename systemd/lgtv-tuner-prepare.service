@@ -1,0 +1,11 @@
+[Unit]
+Description=Prepare LG tuner hardware for Mirakc
+ConditionPathExists=/var/lib/webosbrew/mirakc-systemd/prepare-tuners
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=90
+ExecStart=/bin/sh /var/lib/webosbrew/mirakc-systemd/prepare-tuners
+StandardOutput=append:/tmp/mirakc-webos-prepare.log
+StandardError=inherit

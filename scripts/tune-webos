@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+stage=/media/developer/mirakc-webos-arm64
+frontend=$1
+type=$2
+shift 2
+
+case "$frontend:$type" in
+    0:BS4K) port=0 ;;
+    2:BS4K) port=1 ;;
+    0:GR|0:BS|0:CS|1:GR|1:BS|1:CS|2:GR|2:BS|2:CS)
+        exec "$stage/lg-isdb2k" --frontend "$frontend" "$@"
+        ;;
+    *) exit 2 ;;
+esac
+
+exec "$stage/mirakc" isdb-s3 --frontend "/dev/dvb/adapter0/frontend$frontend" \
+    --lg-delivery "/dev/dvb/adapter0/delivery$port" --lg-port "$port" \
+    --lg-acas-slot "$port" --lg-acas-socket /tmp/lg-acas-dec.sock "$@"

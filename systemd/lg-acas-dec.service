@@ -1,0 +1,19 @@
+[Unit]
+Description=LG BS4K ACAS bridge
+Requires=lgtv-tuner-prepare.service
+After=lgtv-tuner-prepare.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+Environment=HOME=/home/root
+ExecStartPre=/bin/rm -f /tmp/lg-acas-dec.sock
+ExecStart=/media/developer/lg-4k-tuner/lg-acas-dec /tmp/lg-acas-dec.sock
+ExecStartPost=/bin/sh /var/lib/webosbrew/mirakc-systemd/wait-acas
+ExecStopPost=/bin/rm -f /tmp/lg-acas-dec.sock
+Restart=always
+RestartSec=2
+TimeoutStartSec=15
+TimeoutStopSec=10
+StandardOutput=append:/tmp/mirakc-webos-acas-systemd.log
+StandardError=inherit

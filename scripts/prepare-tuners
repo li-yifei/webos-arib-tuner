@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+/usr/bin/systemctl stop utp.service bam.service iepg.service legacy-broadcast.service
+for pid in $(pidof legacy-broadcast-arib || true); do
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null || true)" = /usr/sbin/legacy-broadcast-arib ] || continue
+    kill -TERM "$pid"
+done
+
+base=/dev/dvb/adapter0
+count=0
+while :; do
+    if [ -c "$base/frontend0" ] && [ -c "$base/frontend1" ] &&
+        [ -c "$base/frontend2" ] && [ -c "$base/delivery0" ] &&
+        [ -c "$base/delivery1" ] && [ -c "$base/dvr1" ] &&
+        ! fuser "$base/frontend0" "$base/frontend1" "$base/frontend2" >/dev/null 2>&1; then
+        exit 0
+    fi
+    count=$((count + 1))
+    [ "$count" -lt 25 ] || { echo "LG DVB frontends are unavailable or busy" >&2; exit 1; }
+    sleep 1
+done
