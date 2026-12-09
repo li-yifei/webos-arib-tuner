@@ -1,6 +1,8 @@
 # lg-webos-tuner
 
-Turn a rooted **LG webOS TV** (verified on Japanese **OLED42C3PJA**, webOS 11.2 / Linux 6.12) into a headless **4K (BS4K / ISDB-S3)** and **2K (GR / BS / CS)** broadcast tuner server for [`mirakc`](https://github.com/mirakc/mirakc), with **on-device hardware OP-TEE ACAS descrambling** for BS4K — no external ACAS master keys required.
+Turn a rooted **Japanese LG webOS TV** (verified on **OLED42C3PJA**, webOS 11.2 / Linux 6.12) into a headless **4K (BS4K / ISDB-S3)** and **2K (GR / BS / CS)** broadcast tuner server for [`mirakc`](https://github.com/mirakc/mirakc), with **on-device hardware OP-TEE ACAS descrambling** for BS4K — no external ACAS master keys required.
+
+> **Region / Standard Notice (Japan ARIB Only)**: This project targets **Japanese ARIB broadcast standards only** (ISDB-T, ISDB-S, ISDB-S3 / MMT-TLV, ACAS, B-CAS) and Japanese-market LG TV hardware/firmware. It is **not** applicable to DVB (Europe/Asia/Oceania), ATSC (North America/Korea), or DTMB (China) models from other regions.
 
 ## Highlights
 
