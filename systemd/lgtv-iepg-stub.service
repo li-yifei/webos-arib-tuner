@@ -1,0 +1,17 @@
+[Unit]
+Description=Lightweight com.webos.service.iepg stub for webOS Quick Input Picker
+Requires=lgtv-tuner-prepare.service
+After=lgtv-tuner-prepare.service ls-hubd.service
+ConditionPathExists=/var/lib/webosbrew/mirakc-systemd/iepg-stub.js
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+Environment=HOME=/home/root
+Environment=NODE_PATH=/usr/lib/node_modules:/usr/lib/nodejs
+ExecStart=/usr/bin/node /var/lib/webosbrew/mirakc-systemd/iepg-stub.js
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+StandardOutput=append:/tmp/mirakc-webos-iepg-stub.log
+StandardError=inherit

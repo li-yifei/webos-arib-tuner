@@ -14,11 +14,27 @@ LG's webOS runs an **AArch64 kernel** with a **32-bit ARM (`arm-linux-gnueabi`) 
 
 ---
 
-## 2. Stock Broadcast Stack Ownership
+## 2. Stock Broadcast Stack Ownership & System UI Coexistence
 
-On boot, webOS starts `utp.service`, `bam.service`, `iepg.service`, and `legacy-broadcast.service` (`legacy-broadcast-arib`). When running, `legacy-broadcast-arib` holds open **all three** `/dev/dvb/adapter0/frontend{0,1,2}` devices exclusively.
+On boot, Japanese webOS starts four broadcast-related services (`utp.service`, `bam.service`, `iepg.service`, and `legacy-broadcast.service`). Stopping all four blindly frees `/dev/dvb/adapter0/*`, but breaks non-broadcast TV features because webOS couples external HDMI input state and the remote's input-source overlay to parts of that stack:
 
-`scripts/prepare-tuners` stops those services and waits until all DVB device nodes exist and `fuser` reports zero holders before starting `lg-acas-dec.service` and `mirakc-webos.service`.
+| Component | Holds `/dev/dvb/adapter0/*`? | Coupling to Non-Broadcast TV Features | Strategy |
+| --- | --- | --- | --- |
+| `legacy-broadcast-arib` | **Yes** (`frontend0–2`, `demux0`, `acas0` exclusively) | Spawned on demand by `ls-hubd` (`Type=dynamic`, `/etc/systemd/system/scripts/legacy-broadcast.sh`) | **Mask launcher script via runtime `mount --bind` and terminate daemon** |
+| `bam.service` | No | Stock Live TV app lifecycle only | **Stop** |
+| `utp.service` (`utp-arib`) | **No** (0 `/dev/dvb` fds) | Provides `com.webos.service.utp.extinputs` (`getSignalState`), required by `com.webos.app.hdmi*` to unmute `videooutputd` after app switches or sleep/wake | **Keep running** |
+| `iepg.service` (`iepg`) | **No** (0 `/dev/dvb` fds) | Flutter Quick Input Picker (`com.webos.app.quickinputpicker`) blocks UI rendering on `luna://com.webos.service.iepg/getChannelList` | **Stop stock daemon; replace with `lgtv-iepg-stub.service`** |
+
+### Three Interlocking Pitfalls & How `prepare-tuners` Solves Them
+
+1. **Stopping `utp.service` causes HDMI black screens after app switches or sleep/wake**:
+   - Even though HDMI physical link training and HDCP 2.2 succeed (`3840x2160@120Hz`), `com.webos.app.hdmi*` (`inputcommon`) logs `com.webos.service.utp.extinputs is not running` and leaves `videooutput`'s `MAIN` sink stuck at `"muted": true`. Keeping `utp.service` active preserves HDMI switching and wake recovery without touching `/dev/dvb`.
+2. **Keeping `utp.service` causes `ls-hubd` to respawn `legacy-broadcast-arib`**:
+   - `com.webos.service.legacybroadcast-arib.service` is registered in LS2 as `Type=dynamic`. Whenever `utp-arib` probes `com.webos.service.legacybroadcast.*`, `ls-hubd` executes `/etc/systemd/system/scripts/legacy-broadcast.sh`, which respawns `/usr/sbin/legacy-broadcast-arib` and steals back `frontend0–2` and `acas0`.
+   - `scripts/prepare-tuners` bind-mounts a read-only-safe `/tmp/noop-legacy-broadcast.sh` (`exit 0`) over `/etc/systemd/system/scripts/legacy-broadcast.sh` before killing `legacy-broadcast-arib`, preventing respawns until reboot or manual unmount. It also ignores existing `mirakc` / `lg-isdb2k` PIDs in `fuser` checks so re-runs remain idempotent during active streams.
+3. **Masking `legacy-broadcast-arib` (or stopping `iepg.service`) stalls the remote's Input Source overlay**:
+   - `ls-monitor` traces show `com.webos.app.quickinputpicker` calls `luna://com.webos.service.iepg/getChannelList` at startup and waits for a reply before painting its transparent Flutter overlay. If `iepg.service` is stopped, LS2 stalls waiting for the static service; if stock `iepg` stays up without `legacy-broadcast-arib`, it queues `getChannelList` forever waiting for initial broadcast channel sync.
+   - `scripts/iepg-stub.js` (`systemd/lgtv-iepg-stub.service`), authorized via `/var/luna-service2-dev/roles.d/com.webos.service.iepg.stub.json` on the TV's built-in `/usr/bin/node` + `webos-service`, claims `com.webos.service.iepg` (`idleTimeout = 0`) and immediately returns an empty channel list (~3 ms) while holding zero `/dev/dvb` handles.
 
 ---
 

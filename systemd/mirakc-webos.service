@@ -1,8 +1,8 @@
 [Unit]
 Description=Mirakc broadcast tuner server on LG webOS
 Requires=lgtv-tuner-prepare.service
-Wants=lg-acas-dec.service
-After=lgtv-tuner-prepare.service lg-acas-dec.service network.target
+Wants=lg-acas-dec.service lgtv-iepg-stub.service
+After=lgtv-tuner-prepare.service lg-acas-dec.service lgtv-iepg-stub.service network.target
 StartLimitIntervalSec=0
 
 [Service]

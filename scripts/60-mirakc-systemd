@@ -4,7 +4,7 @@ set -eu
 units=/var/lib/webosbrew/mirakc-systemd
 runtime=/run/systemd/system
 mkdir -p "$runtime"
-for unit in lgtv-tuner-prepare.service lg-acas-dec.service mirakc-webos.service; do
+for unit in lgtv-tuner-prepare.service lgtv-iepg-stub.service lg-acas-dec.service mirakc-webos.service; do
     cp "$units/$unit" "$runtime/$unit"
     chmod 0644 "$runtime/$unit"
 done

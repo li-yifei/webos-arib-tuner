@@ -57,12 +57,15 @@ scp src/lg-acas-dec/lg-acas-dec "$TV_HOST:/media/developer/lg-4k-tuner/"
 scp config/mirakc-webos.example.yml \
     "$TV_HOST:/media/developer/mirakc-webos-arm64/mirakc-unified.yml"
 
-# systemd units & helper scripts
+# systemd units, iepg stub & helper scripts
 scp systemd/lgtv-tuner-prepare.service \
+    systemd/lgtv-iepg-stub.service \
     systemd/lg-acas-dec.service \
     systemd/mirakc-webos.service \
     scripts/prepare-tuners \
+    scripts/iepg-stub.js \
     scripts/wait-acas \
+    config/com.webos.service.iepg.stub.json \
     "$TV_HOST:/var/lib/webosbrew/mirakc-systemd/"
 
 # Homebrew Channel boot hook
@@ -75,6 +78,7 @@ ssh "$TV_HOST" 'chmod +x \
     /media/developer/mirakc-webos-arm64/tune-webos \
     /media/developer/lg-4k-tuner/lg-acas-dec \
     /var/lib/webosbrew/mirakc-systemd/prepare-tuners \
+    /var/lib/webosbrew/mirakc-systemd/iepg-stub.js \
     /var/lib/webosbrew/mirakc-systemd/wait-acas \
     /var/lib/webosbrew/init.d/60-mirakc-systemd'
 ```
@@ -87,13 +91,13 @@ Run the boot hook manually to register the units in `/run/systemd/system` and st
 
 ```sh
 ssh "$TV_HOST" '/var/lib/webosbrew/init.d/60-mirakc-systemd'
-ssh "$TV_HOST" 'systemctl status lgtv-tuner-prepare.service lg-acas-dec.service mirakc-webos.service'
+ssh "$TV_HOST" 'systemctl status lgtv-tuner-prepare.service lgtv-iepg-stub.service lg-acas-dec.service mirakc-webos.service'
 ```
 
 Check logs (webOS masks `journald`, so units append to `/tmp/*.log`):
 
 ```sh
-ssh "$TV_HOST" 'tail -n 30 /tmp/mirakc-webos-acas-systemd.log /tmp/mirakc-webos-systemd.log'
+ssh "$TV_HOST" 'tail -n 30 /tmp/mirakc-webos-acas-systemd.log /tmp/mirakc-webos-iepg-stub.log /tmp/mirakc-webos-systemd.log'
 ```
 
 Smoke-test streaming from your workstation or upstream server:
@@ -118,10 +122,13 @@ curl -fsS --max-time 5 "http://<TV_IP>:40774/api/channels/GR/27/stream?decode=0"
 
 ## 5. Rollback / Restoring Stock Live TV
 
-To stop the tuner stack and re-enable LG's built-in Live TV services:
+To stop the tuner stack, unmask `legacy-broadcast.sh`, remove the `iepg` stub role, and re-enable LG's built-in Live TV services:
 
 ```sh
-ssh "$TV_HOST" 'systemctl stop mirakc-webos.service lg-acas-dec.service && \
+ssh "$TV_HOST" 'systemctl stop mirakc-webos.service lg-acas-dec.service lgtv-iepg-stub.service lgtv-tuner-prepare.service && \
+    umount /etc/systemd/system/scripts/legacy-broadcast.sh 2>/dev/null || true; \
+    rm -f /var/luna-service2-dev/roles.d/com.webos.service.iepg.stub.json && \
+    /usr/sbin/ls-control scan-services && \
     systemctl start utp.service bam.service iepg.service legacy-broadcast.service'
 ```
 

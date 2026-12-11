@@ -1,0 +1,12 @@
+{
+  "exeName": "/usr/bin/node",
+  "type": "regular",
+  "allowedNames": ["com.webos.service.iepg"],
+  "permissions": [
+    {
+      "service": "com.webos.service.iepg",
+      "inbound": ["*"],
+      "outbound": ["*"]
+    }
+  ]
+}

@@ -1,10 +1,40 @@
 #!/bin/sh
 set -eu
 
-/usr/bin/systemctl stop utp.service bam.service iepg.service legacy-broadcast.service
+# Keep utp.service (utp-arib) running: it holds zero /dev/dvb file descriptors
+# and provides com.webos.service.utp.extinputs, which HDMI input apps require to
+# track signal state and unmute videooutputd after app switches or sleep/wake.
+#
+# Stop only stock Live TV daemons (bam, iepg, legacy-broadcast) and mask the
+# dynamic LS2 launcher /etc/systemd/system/scripts/legacy-broadcast.sh via a
+# runtime bind mount so ls-hubd does not respawn legacy-broadcast-arib when
+# utp-arib probes com.webos.service.legacybroadcast.*.
+/usr/bin/systemctl stop bam.service iepg.service legacy-broadcast.service 2>/dev/null || true
+
+ROLE_SRC=/var/lib/webosbrew/mirakc-systemd/com.webos.service.iepg.stub.json
+ROLE_DST=/var/luna-service2-dev/roles.d/com.webos.service.iepg.stub.json
+if [ -f "$ROLE_SRC" ]; then
+    mkdir -p /var/luna-service2-dev/roles.d
+    if ! cmp -s "$ROLE_SRC" "$ROLE_DST" 2>/dev/null; then
+        cp "$ROLE_SRC" "$ROLE_DST"
+        chmod 0644 "$ROLE_DST"
+        /usr/sbin/ls-control scan-services >/dev/null 2>&1 || true
+    fi
+fi
+
+NOOP=/tmp/noop-legacy-broadcast.sh
+if [ ! -x "$NOOP" ]; then
+    printf "#!/bin/sh\nexit 0\n" > "$NOOP"
+    chmod 0755 "$NOOP"
+fi
+if [ -f /etc/systemd/system/scripts/legacy-broadcast.sh ] &&
+    ! grep -q " /etc/systemd/system/scripts/legacy-broadcast.sh " /proc/mounts 2>/dev/null; then
+    mount --bind "$NOOP" /etc/systemd/system/scripts/legacy-broadcast.sh
+fi
+
 for pid in $(pidof legacy-broadcast-arib || true); do
     [ "$(readlink "/proc/$pid/exe" 2>/dev/null || true)" = /usr/sbin/legacy-broadcast-arib ] || continue
-    kill -TERM "$pid"
+    kill -TERM "$pid" 2>/dev/null || true
 done
 
 base=/dev/dvb/adapter0
@@ -12,9 +42,18 @@ count=0
 while :; do
     if [ -c "$base/frontend0" ] && [ -c "$base/frontend1" ] &&
         [ -c "$base/frontend2" ] && [ -c "$base/delivery0" ] &&
-        [ -c "$base/delivery1" ] && [ -c "$base/dvr1" ] &&
-        ! fuser "$base/frontend0" "$base/frontend1" "$base/frontend2" >/dev/null 2>&1; then
-        exit 0
+        [ -c "$base/delivery1" ] && [ -c "$base/dvr1" ]; then
+        busy=0
+        for p in $(fuser "$base/frontend0" "$base/frontend1" "$base/frontend2" 2>/dev/null || true); do
+            comm=$(cat "/proc/$p/comm" 2>/dev/null || true)
+            if [ "$comm" != "mirakc" ] && [ "$comm" != "lg-isdb2k" ]; then
+                busy=1
+                break
+            fi
+        done
+        if [ "$busy" -eq 0 ]; then
+            exit 0
+        fi
     fi
     count=$((count + 1))
     [ "$count" -lt 25 ] || { echo "LG DVB frontends are unavailable or busy" >&2; exit 1; }

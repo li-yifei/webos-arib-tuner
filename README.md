@@ -11,7 +11,7 @@ Turn a rooted **Japanese LG webOS TV** (verified on **OLED42C3PJA**, webOS 11.2 
 - **2K (ISDB-T / ISDB-S / 110° CS) capture (`lg-isdb2k`)**: ARM32 helper using `HAL_PVR_*` download slots, dynamic PAT/CAT/PMT/CA PID filtering, and 192-byte DVR frame stripping. Outputs raw MPEG-TS for host-side B-CAS descrambling (`recisdb` + PC/SC).
 - **Fair 3-tuner pool scheduling**: all three physical frontends are pooled under a single `mirakc` instance (`mirakc-webos.service`). A `tuner-limits` patch enforces the TV's 2-PVR-channel hardware limit, allowing **2× BS4K + 1× 2K** or **1× BS4K + 2× 2K** simultaneously.
 - **On-demand hardware usage**: frontends stay closed when idle; EPG jobs are disabled on the TV and delegated to an upstream `mirakc` host (which also gets a BS4K-first resilient EPG collection patch).
-- **Supervised via systemd**: boots cleanly via webOS Homebrew Channel's `init.d` hook with automatic restart and stock broadcast stack teardown.
+- **Supervised via systemd**: boots cleanly via webOS Homebrew Channel's `init.d` hook with automatic restart and surgical broadcast teardown that keeps HDMI external inputs (`utp.extinputs`) and the remote's Quick Input Picker (`iepg` stub) working normally.
 
 ## Architecture
 
@@ -68,12 +68,13 @@ flowchart LR
 │   └── mirakc-webos-lg.patch    # Patch against makeding/mirakc (tlv @ 5c2a470)
 ├── scripts/
 │   ├── build-mirakc-arm64.sh    # Reproducible Docker build for static ARM64 mirakc
-│   ├── prepare-tuners           # Stops stock webOS broadcast stack & waits for DVB nodes
+│   ├── prepare-tuners           # Masks legacy-broadcast-arib & frees DVB nodes while keeping HDMI alive
+│   ├── iepg-stub.js             # Lightweight com.webos.service.iepg responder for Quick Input Picker
 │   ├── tune-webos               # Unified tuner dispatch wrapper for mirakc
 │   ├── wait-acas                # Socket readiness check for systemd
 │   └── 60-mirakc-systemd        # webOS Homebrew Channel init.d boot hook
-├── systemd/                     # systemd unit files for webOS
-└── config/                      # Sanitized TV-side and upstream mirakc example configs
+├── systemd/                     # systemd unit files for webOS (prepare, iepg-stub, acas, mirakc)
+└── config/                      # Sanitized mirakc example configs & LS2 dev role for iepg-stub
 ```
 
 ## Quick Start
